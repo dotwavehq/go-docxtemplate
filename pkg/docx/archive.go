@@ -18,8 +18,36 @@ func Open(path string) (*Reader, error) {
 	}
 	defer r.Close()
 
-	files := make(map[string][]byte)
-	for _, f := range r.File {
+	files, err := readZipFiles(r.File)
+	if err != nil {
+		return nil, err
+	}
+
+	return &Reader{files: files}, nil
+}
+
+func OpenFromReader(r io.Reader) (*Reader, error) {
+	content, err := io.ReadAll(r)
+	if err != nil {
+		return nil, err
+	}
+
+	zipReader, err := zip.NewReader(bytes.NewReader(content), int64(len(content)))
+	if err != nil {
+		return nil, err
+	}
+
+	files, err := readZipFiles(zipReader.File)
+	if err != nil {
+		return nil, err
+	}
+
+	return &Reader{files: files}, nil
+}
+
+func readZipFiles(files []*zip.File) (map[string][]byte, error) {
+	fileMap := make(map[string][]byte)
+	for _, f := range files {
 		rc, err := f.Open()
 		if err != nil {
 			return nil, err
@@ -29,9 +57,9 @@ func Open(path string) (*Reader, error) {
 		if err != nil {
 			return nil, err
 		}
-		files[f.Name] = b
+		fileMap[f.Name] = b
 	}
-	return &Reader{files: files}, nil
+	return fileMap, nil
 }
 
 func (r *Reader) GetDocumentXML() string {
@@ -60,8 +88,17 @@ func (w *Writer) SetDocumentXML(content string) {
 }
 
 func (w *Writer) WriteTo(path string) error {
-	buf := new(bytes.Buffer)
-	zipW := zip.NewWriter(buf)
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	return w.Write(f)
+}
+
+func (w *Writer) Write(writer io.Writer) error {
+	zipW := zip.NewWriter(writer)
 
 	for name, data := range w.files {
 		f, err := zipW.Create(name)
@@ -73,9 +110,5 @@ func (w *Writer) WriteTo(path string) error {
 			return err
 		}
 	}
-	if err := zipW.Close(); err != nil {
-		return err
-	}
-
-	return os.WriteFile(path, buf.Bytes(), 0644)
+	return zipW.Close()
 }
